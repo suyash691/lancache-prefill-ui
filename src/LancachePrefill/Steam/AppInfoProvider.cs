@@ -62,12 +62,13 @@ public class AppInfoProvider : IAppInfoProvider
                         var returnedIds = new HashSet<uint>();
                         var osFilter = OsFilter();
                         var langFilter = LanguageFilter();
+                        var ownershipKnown = _session.LicensesFullyResolved;
                         if (result.Results != null)
                             foreach (var app in result.Results.SelectMany(r => r.Apps).Select(a => a.Value))
                             {
                                 returnedIds.Add(app.ID);
                                 var state = ParseAppInfo(app.ID, app.KeyValues, _session.OwnedAppIds, _session.OwnedDepotIds,
-                                    skipOwnershipCheck, osFilter, langFilter);
+                                    skipOwnershipCheck, osFilter, langFilter, ownershipKnown);
                                 if (state != null) _cache[app.ID] = state;
                             }
 
@@ -151,9 +152,13 @@ public class AppInfoProvider : IAppInfoProvider
     ///   null = default {"windows"}; empty set = include all OSes.
     /// languageFilter: depots whose config/language matches none of these are skipped.
     ///   null or empty = include all languages. Depots with no language are always included.
+    /// ownershipKnown: every owned package has resolved, so a depot missing from the owned
+    ///   sets really is not downloadable by this account and is skipped. Applies even with
+    ///   skipOwnershipCheck. false = keep every depot.
     /// </summary>
     public static AppState? ParseAppInfo(uint appId, KeyValue kv, HashSet<uint> ownedAppIds, HashSet<uint> ownedDepotIds,
-        bool skipOwnershipCheck = false, IReadOnlySet<string>? osFilter = null, IReadOnlySet<string>? languageFilter = null)
+        bool skipOwnershipCheck = false, IReadOnlySet<string>? osFilter = null, IReadOnlySet<string>? languageFilter = null,
+        bool ownershipKnown = false)
     {
         osFilter ??= DefaultOsFilter;
 
@@ -163,6 +168,8 @@ public class AppInfoProvider : IAppInfoProvider
 
         var releaseState = kv["common"]["releasestate"].Value?.ToLowerInvariant();
         if (releaseState is "unavailable" or "disabled") return null;
+
+        var freeToDownload = kv["common"]["freetodownload"].AsBoolean();
 
         var depots = new List<DepotState>();
         var depotsKv = kv["depots"];
@@ -180,13 +187,15 @@ public class AppInfoProvider : IAppInfoProvider
                 var dlcAppId = depotKv["dlcappid"].AsUnsignedInteger();
                 if (!skipOwnershipCheck && dlcAppId != 0 && !ownedAppIds.Contains(dlcAppId)) continue;
 
-                // OS filter: oslist is comma-separated (e.g. "windows,macos"); absent = all platforms.
+                if (ownershipKnown && !freeToDownload && !ownedDepotIds.Contains(depotId)
+                    && !ownedAppIds.Contains(depotId) && !(dlcAppId != 0 && ownedAppIds.Contains(dlcAppId))) continue;
+
+                if (depotKv["config"]["lowviolence"].AsBoolean()) continue;
+
                 var osList = depotKv["config"]["oslist"].Value;
                 if (osFilter.Count > 0 && osList != null
                     && !SplitTokens(osList).Any(osFilter.Contains)) continue;
 
-                // Language filter: config/language marks language-specific depots (e.g. "german").
-                // Absent = universal content, always included.
                 var language = depotKv["config"]["language"].Value;
                 if (languageFilter is { Count: > 0 } && !string.IsNullOrEmpty(language)
                     && !SplitTokens(language).Any(languageFilter.Contains)) continue;
@@ -195,8 +204,6 @@ public class AppInfoProvider : IAppInfoProvider
                 if (containingAppId == 0) containingAppId = depotKv["depotfromapp"].AsUnsignedInteger();
                 if (containingAppId == 0) containingAppId = appId;
 
-                // Compressed download size straight from appinfo — powers size
-                // estimates without any manifest fetches.
                 var downloadSize = (long)depotKv["manifests"]["public"]["download"].AsUnsignedLong();
 
                 depots.Add(new DepotState(depotId, depotKv["name"].Value, manifestId, appId, containingAppId, downloadSize));

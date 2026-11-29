@@ -28,7 +28,8 @@ public class AppInfoParserTests
     }
 
     private static void AddDepot(KeyValue depots, string depotId, ulong manifestId,
-        string? oslist = null, string? depotFromApp = null, string? language = null, ulong downloadSize = 0)
+        string? oslist = null, string? depotFromApp = null, string? language = null, ulong downloadSize = 0,
+        string? dlcAppId = null, bool lowViolence = false)
     {
         var depot = new KeyValue(depotId);
         depot.Children.Add(new KeyValue("name") { Value = $"Depot {depotId}" });
@@ -41,18 +42,22 @@ public class AppInfoParserTests
         manifests.Children.Add(pub);
         depot.Children.Add(manifests);
 
-        if (oslist != null || language != null || depotFromApp != null)
+        if (oslist != null || language != null || depotFromApp != null || lowViolence)
         {
             var config = new KeyValue("config");
             if (oslist != null)
                 config.Children.Add(new KeyValue("oslist") { Value = oslist });
             if (language != null)
                 config.Children.Add(new KeyValue("language") { Value = language });
+            if (lowViolence)
+                config.Children.Add(new KeyValue("lowviolence") { Value = "1" });
             depot.Children.Add(config);
         }
 
         if (depotFromApp != null)
             depot.Children.Add(new KeyValue("depotfromapp") { Value = depotFromApp });
+        if (dlcAppId != null)
+            depot.Children.Add(new KeyValue("dlcappid") { Value = dlcAppId });
 
         depots.Children.Add(depot);
     }
@@ -225,6 +230,25 @@ public class AppInfoParserTests
         var result = AppInfoProvider.ParseAppInfo(730, kv, emptyApps, emptyDepots);
         Assert.NotNull(result);
         Assert.Empty(result.Depots);
+    }
+
+    [Fact]
+    public void OwnershipKnown_KeepsOnlyDepotsTheAccountCanDownload()
+    {
+        var kv = BuildAppKv(configureDepots: d =>
+        {
+            AddDepot(d, "731", 100);
+            AddDepot(d, "736", 200);
+            AddDepot(d, "3859920", 300, dlcAppId: "3859920");
+            AddDepot(d, "3859930", 400, dlcAppId: "3859930");
+            AddDepot(d, "732", 500, lowViolence: true);
+        });
+        var ownedApps = new HashSet<uint> { 730, 3859920 };
+
+        var result = AppInfoProvider.ParseAppInfo(730, kv, ownedApps, _ownedDepots,
+            skipOwnershipCheck: true, ownershipKnown: true);
+
+        Assert.Equal(new uint[] { 731, 3859920 }, result!.Depots.Select(x => x.DepotId));
     }
 
     [Fact]

@@ -113,7 +113,7 @@ async function checkUpdate(btn, id) {
 
 async function prefillOne(btn, id) {
   btn.classList.add('btn-loading');
-  try { await api('/api/prefill', { method: 'POST', body: JSON.stringify({ force: true, appIds: [id] }) }); showToast(t('toast.syncQueued'), 'success'); }
+  try { await api('/api/prefill', { method: 'POST', body: JSON.stringify({ force: false, appIds: [id] }) }); showToast(t('toast.syncQueued'), 'success'); }
   catch {} finally { btn.classList.remove('btn-loading'); }
 }
 

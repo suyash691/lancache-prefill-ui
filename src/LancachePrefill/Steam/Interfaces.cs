@@ -28,6 +28,7 @@ public interface ISteamSession
 {
     HashSet<uint> OwnedAppIds { get; }
     HashSet<uint> OwnedDepotIds { get; }
+    bool LicensesFullyResolved { get; }
     SteamApps SteamApps { get; }
     SteamContent SteamContent { get; }
     Client CdnClient { get; }

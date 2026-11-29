@@ -217,6 +217,35 @@ public class ScanServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task VerifyAppCacheAsync_JudgesEachDepotOnItsOwn()
+    {
+        _db.AddSelectedApp(730);
+        var complete = new DepotState(731, "game", 100, 730, 730);
+        var missingChunk = new DepotState(732, "bins", 200, 730, 730);
+        var unreadable = new DepotState(733, "extra", 300, 730, 730);
+        var app = new AppState(730, "CS2", [complete, missingChunk, unreadable]);
+
+        _db.MarkDepotsDownloaded(new[] { missingChunk, unreadable with { ManifestId = 1 } });
+
+        _downloader.GetManifestChunksAsync(complete).Returns(new List<DownloadChunk> { new(731, "aa", 10) });
+        _downloader.GetManifestChunksAsync(missingChunk).Returns(new List<DownloadChunk> { new(732, "bb", 10) });
+        _downloader.GetManifestChunksAsync(unreadable)
+            .Returns<List<DownloadChunk>>(_ => throw new InvalidOperationException("No manifest code"));
+
+        var result = await _scan.VerifyAppCacheAsync(app, new HashSet<string> { CacheHash(731, "aa") },
+            CancellationToken.None);
+
+        Assert.False(result.Cached);
+        Assert.Equal("partial", _db.GetAppStatus(730));
+        Assert.Equal(new Dictionary<uint, ulong> { [731] = 100, [733] = 1 },
+            _db.GetDownloadedManifests(new uint[] { 731, 732, 733 }));
+    }
+
+    private static string CacheHash(uint depotId, string chunkId) =>
+        Convert.ToHexString(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(
+            $"steam/depot/{depotId}/chunk/{chunkId}bytes=0-1048575"))).ToLowerInvariant();
+
+    [Fact]
     public void StartReconcileJob_WhenJobRunning_ReturnsFalse()
     {
         _jobs.JobLock.Wait(0); // Acquire lock

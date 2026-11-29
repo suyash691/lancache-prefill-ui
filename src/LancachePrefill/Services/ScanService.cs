@@ -358,41 +358,42 @@ public class ScanService
     {
         if (app.Depots.Count == 0) return new(app.AppId, app.Name, false, _L["Error_NoDepots"]);
 
-        var allChunks = new List<DownloadChunk>();
+        var complete = new List<DepotState>();
+        var incomplete = new List<DepotState>();
+        int hits = 0, chunkCount = 0;
         foreach (var depot in app.Depots)
         {
             ct.ThrowIfCancellationRequested();
-            try { allChunks.AddRange(await _downloader.GetManifestChunksAsync(depot)); }
-            catch { }
-        }
-        if (allChunks.Count == 0) return new(app.AppId, app.Name, false, _L["Error_NoAccessibleDepots"]);
+            List<DownloadChunk> chunks;
+            try { chunks = await _downloader.GetManifestChunksAsync(depot); }
+            catch { continue; }
+            chunkCount += chunks.Count;
 
-        int hits = 0, misses = 0;
-        foreach (var chunk in allChunks)
-        {
-            ct.ThrowIfCancellationRequested();
-            var key = $"steam/depot/{chunk.DepotId}/chunk/{chunk.ChunkId.ToLowerInvariant()}bytes=0-1048575";
-            var hash = Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
-            if (cacheFileIndex.Contains(hash)) hits++;
-            else { misses++; break; }
+            var missing = false;
+            foreach (var chunk in chunks)
+            {
+                ct.ThrowIfCancellationRequested();
+                var key = $"steam/depot/{chunk.DepotId}/chunk/{chunk.ChunkId.ToLowerInvariant()}bytes=0-1048575";
+                var hash = Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(key))).ToLowerInvariant();
+                if (cacheFileIndex.Contains(hash)) hits++;
+                else { missing = true; break; } // one miss settles this depot
+            }
+            (missing ? incomplete : complete).Add(depot);
         }
+        if (chunkCount == 0) return new(app.AppId, app.Name, false, _L["Error_NoAccessibleDepots"]);
 
-        bool cached = hits > 0 && misses == 0;
-        if (!cached)
-        {
-            // Clear stale downloaded_depots so IsAppUpToDate returns false
-            _appRepo.ClearDownloadedDepots(app.Depots.Select(d => d.DepotId));
+        // Stamp depots fully on disk; clear only those with a missing chunk, so
+        // IsAppUpToDate turns false and the next prefill fetches just those depots.
+        if (complete.Count > 0) _appRepo.MarkDepotsDownloaded(complete);
+        if (incomplete.Count > 0) _appRepo.ClearDownloadedDepots(incomplete.Select(d => d.DepotId));
 
-            if (hits > 0)
-                _appRepo.MarkPartial(app.AppId);  // Some chunks present but not all
-            else
-                _appRepo.MarkEvicted(app.AppId);  // No chunks at all
-        }
-        else
-        {
+        bool cached = incomplete.Count == 0;
+        if (cached)
             _appRepo.MarkActive(app.AppId);
-            _appRepo.MarkDepotsDownloaded(app.Depots);
-        }
+        else if (hits > 0)
+            _appRepo.MarkPartial(app.AppId);  // Some chunks present but not all
+        else
+            _appRepo.MarkEvicted(app.AppId);  // No chunks at all
         return new ScanResult(app.AppId, app.Name, cached, null);
     }
 
