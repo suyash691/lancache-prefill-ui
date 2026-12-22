@@ -11,7 +11,7 @@
     "test:watch": "vitest"
   },
   "devDependencies": {
-    "vite": "^6.4.3",
+    "vite": "^6.4.6",
     "vitest": "^5.0.5",
     "jsdom": "^25.0.0"
   }
